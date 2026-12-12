@@ -38,6 +38,11 @@ jobs:
       - name: Extract Android project
         run: unzip -q -o SATYAM_AI_Android_Fixed.zip -d build-work
 
+      - name: Fix debug APK variant check
+        run: |
+          sed -i 's/variant.buildType == "debug"/variant.buildType.name == "debug"/' \
+            build-work/SatyamAI/app/build.gradle.kts
+
       - name: Build debug APK
         working-directory: build-work/SatyamAI
         run: gradle assembleDebug --no-daemon --stacktrace
