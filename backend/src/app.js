@@ -13,6 +13,7 @@ import {
 } from './database.js';
 import { validateTwilioRequest, canonicalWebhookUrl } from './twilio.js';
 import { retryRecordingDeletions } from './recording-cleanup.js';
+import { createStreamToken } from './stream-auth.js';
 
 const app = express();
 const { VoiceResponse } = twilio.twiml;
@@ -132,6 +133,7 @@ app.post('/twilio/voice', async (req, res, next) => {
     const stream = connect.stream({ url: streamUrl.toString() });
     stream.parameter({ name: 'caller', value: caller });
     stream.parameter({ name: 'calledNumber', value: calledNumber });
+    stream.parameter({ name: 'streamToken', value: createStreamToken(callSid) });
     response.hangup();
     return sendTwiML(res, response);
   } catch (error) {

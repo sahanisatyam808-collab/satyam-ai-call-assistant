@@ -4,7 +4,8 @@ import { mulaw8kToPcm16k, pcmToMulaw8k } from './audio.js';
 import { classifyConsent } from './consent.js';
 import { saveCall } from './database.js';
 import { connectLive, createCallSummary } from './gemini.js';
-import { startRecording, stopRecording, validateTwilioRequest } from './twilio.js';
+import { startRecording, stopRecording } from './twilio.js';
+import { isValidStreamToken } from './stream-auth.js';
 
 const MAX_PENDING_AUDIO_BYTES = 64_000;
 
@@ -158,7 +159,7 @@ async function finishCall(state) {
   }
 }
 
-export function attachMediaStreams(server, { authToken, canonicalUrl }) {
+export function attachMediaStreams(server) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
   server.on('upgrade', (request, socket, head) => {
@@ -167,16 +168,6 @@ export function attachMediaStreams(server, { authToken, canonicalUrl }) {
       return;
     }
 
-    const signature = request.headers['x-twilio-signature'];
-    const valid = Boolean(
-      signature && validateTwilioRequest(authToken, signature, canonicalUrl, {}),
-    );
-
-    if (!valid) {
-      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
-      socket.destroy();
-      return;
-    }
     wss.handleUpgrade(request, socket, head, (websocket) => {
       wss.emit('connection', websocket, request);
     });
@@ -206,6 +197,10 @@ export function attachMediaStreams(server, { authToken, canonicalUrl }) {
         }
 
         const parameters = start.customParameters ?? {};
+        if (!isValidStreamToken(parameters.streamToken, start.callSid)) {
+          socket.close(1008, 'Invalid or expired media stream token');
+          return;
+        }
         state = {
           socket,
           callSid: start.callSid,

@@ -4,13 +4,9 @@ import { config } from './config.js';
 import { pool } from './database.js';
 import { attachMediaStreams } from './media-stream.js';
 import { retryRecordingDeletions } from './recording-cleanup.js';
-import { canonicalWebhookUrl } from './twilio.js';
 
 const server = createServer(app);
-attachMediaStreams(server, {
-  authToken: config.twilioAuthToken,
-  canonicalUrl: canonicalWebhookUrl('/twilio/media-stream'),
-});
+attachMediaStreams(server);
 
 server.listen(config.port, () => {
   console.log(`SATYAM AI backend listening on port ${config.port}`);
