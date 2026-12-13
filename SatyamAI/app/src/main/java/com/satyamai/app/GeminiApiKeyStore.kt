@@ -17,7 +17,23 @@ class GeminiApiKeyStore(context: Context) {
     fun hasKey(): Boolean = preferences.contains(KEY_CIPHER_TEXT)
 
     fun readKey(): String? {
-        val stored = preferences.getString(KEY_CIPHER_TEXT, null) ?: return null
+        return readSecret(KEY_CIPHER_TEXT)
+    }
+
+    fun saveSecret(name: String, value: String) {
+        require(value.isNotBlank()) { "Secret cannot be empty" }
+        val secretKey = secretPreferenceKey(name)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val packed = cipher.iv + encrypted
+        check(preferences.edit().putString(secretKey, Base64.encodeToString(packed, Base64.NO_WRAP)).commit()) {
+            "Could not save encrypted setting"
+        }
+    }
+
+    fun readSecret(name: String): String? {
+        val stored = preferences.getString(secretPreferenceKey(name), null) ?: return null
         val packed = Base64.decode(stored, Base64.NO_WRAP)
         require(packed.size > GCM_IV_LENGTH) { "Saved API key data is invalid" }
         val iv = packed.copyOfRange(0, GCM_IV_LENGTH)
@@ -28,18 +44,15 @@ class GeminiApiKeyStore(context: Context) {
     }
 
     fun saveKey(apiKey: String) {
-        require(apiKey.isNotBlank()) { "API key cannot be empty" }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val encrypted = cipher.doFinal(apiKey.toByteArray(Charsets.UTF_8))
-        val packed = cipher.iv + encrypted
-        check(preferences.edit().putString(KEY_CIPHER_TEXT, Base64.encodeToString(packed, Base64.NO_WRAP)).commit()) {
-            "Could not save API key"
-        }
+        saveSecret(KEY_CIPHER_TEXT, apiKey)
     }
 
     fun deleteKey() {
-        check(preferences.edit().remove(KEY_CIPHER_TEXT).commit()) { "Could not delete API key" }
+        deleteSecret(KEY_CIPHER_TEXT)
+    }
+
+    fun deleteSecret(name: String) {
+        check(preferences.edit().remove(secretPreferenceKey(name)).commit()) { "Could not delete encrypted setting" }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
@@ -67,5 +80,10 @@ class GeminiApiKeyStore(context: Context) {
         const val TRANSFORMATION = "AES/GCM/NoPadding"
         const val GCM_IV_LENGTH = 12
         const val GCM_TAG_LENGTH = 128
+    }
+
+    private fun secretPreferenceKey(name: String): String {
+        require(name.matches(Regex("[a-z_]+"))) { "Invalid encrypted setting name" }
+        return if (name == KEY_CIPHER_TEXT) KEY_CIPHER_TEXT else "secret_$name"
     }
 }

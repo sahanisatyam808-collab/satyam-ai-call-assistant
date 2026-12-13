@@ -17,7 +17,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
@@ -27,12 +29,19 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -66,6 +75,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -74,90 +84,183 @@ private val ScreenCard = Color(0xFF2A223D)
 private val ScreenAccent = Color(0xFFDAB4F2)
 private val ScreenMuted = Color(0xFFB8A9C9)
 
-private enum class AppPage { HOME, SETTINGS, VOICE, HISTORY }
+private enum class AppPage { CHATS, YOU, VOICE, HISTORY, CALL_HISTORY, INSTRUCTIONS, CHAT_DETAIL }
 
 @Composable
 internal fun StandaloneApp() {
     val context = LocalContext.current
     val keyStore = remember { GeminiApiKeyStore(context) }
     val sessionLog = remember { LocalSessionLog(context) }
-    var page by remember { mutableStateOf(AppPage.HOME) }
-    var hasKey by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        hasKey = try {
-            keyStore.hasKey()
-        } catch (_: Exception) {
-            false
-        }
-    }
+    val chatArchive = remember { ChatArchive(context) }
+    val preferences = remember { AssistantPreferences(context) }
+    val syncer = remember { SupabaseChatSync(keyStore, chatArchive, sessionLog) }
+    var page by remember { mutableStateOf(AppPage.CHATS) }
+    var selectedChat by remember { mutableStateOf<ArchivedChat?>(null) }
 
-    when (page) {
-        AppPage.HOME -> HomeScreen(
-            hasKey = hasKey,
-            onSettings = { page = AppPage.SETTINGS },
-            onStart = { page = AppPage.VOICE },
-            onHistory = { page = AppPage.HISTORY }
-        )
-        AppPage.SETTINGS -> SettingsScreen(
-            store = keyStore,
-            onBack = { page = AppPage.HOME },
-            onKeyChanged = { hasKey = it }
-        )
-        AppPage.VOICE -> VoiceConversationScreen(
-            store = keyStore,
-            sessionLog = sessionLog,
-            onBack = { page = AppPage.HOME },
-            onSettings = { page = AppPage.SETTINGS }
-        )
-        AppPage.HISTORY -> LocalHistoryScreen(
-            sessionLog = sessionLog,
-            onBack = { page = AppPage.HOME }
-        )
+    Column(Modifier.fillMaxSize().background(ScreenBg)) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (page) {
+                AppPage.CHATS -> ChatsScreen(
+                    archive = chatArchive,
+                    sessionLog = sessionLog,
+                    syncer = syncer,
+                    onStart = { page = AppPage.VOICE },
+                    onHistory = { page = AppPage.HISTORY },
+                    onCallHistory = { page = AppPage.CALL_HISTORY },
+                    onOpenChat = {
+                        selectedChat = it
+                        page = AppPage.CHAT_DETAIL
+                    }
+                )
+                AppPage.YOU -> SettingsScreen(
+                    store = keyStore,
+                    syncer = syncer,
+                    preferences = preferences,
+                    onInstructions = { page = AppPage.INSTRUCTIONS }
+                )
+                AppPage.VOICE -> VoiceConversationScreen(
+                    store = keyStore,
+                    sessionLog = sessionLog,
+                    archive = chatArchive,
+                    syncer = syncer,
+                    preferences = preferences,
+                    onBack = { page = AppPage.CHATS },
+                    onSettings = { page = AppPage.YOU }
+                )
+                AppPage.HISTORY -> LocalHistoryScreen(
+                    sessionLog = sessionLog,
+                    onBack = { page = AppPage.CHATS }
+                )
+                AppPage.CALL_HISTORY -> {
+                    var configError: String? = null
+                    val backendUrl = try {
+                        keyStore.readSecret("call_backend_url").orEmpty()
+                    } catch (_: Exception) {
+                        configError = "Could not read the encrypted backend URL. Check settings on this device."
+                        ""
+                    }
+                    CallHistoryScreen(
+                        backendBaseUrl = backendUrl,
+                        onBack = { page = AppPage.CHATS },
+                        configurationError = configError
+                            ?: if (backendUrl.isBlank()) "Add a valid HTTPS backend URL under You before loading call summaries." else null
+                    )
+                }
+                AppPage.INSTRUCTIONS -> InstructionsScreen(onBack = { page = AppPage.YOU })
+                AppPage.CHAT_DETAIL -> ChatDetailScreen(
+                    chat = selectedChat,
+                    onBack = { page = AppPage.CHATS }
+                )
+            }
+        }
+        if (page == AppPage.CHATS || page == AppPage.YOU) {
+            NavigationBar(containerColor = ScreenCard) {
+                NavigationBarItem(
+                    selected = page == AppPage.CHATS,
+                    onClick = { page = AppPage.CHATS },
+                    icon = { Icon(Icons.Filled.Chat, contentDescription = "Chats") },
+                    label = { Text("Chats") }
+                )
+                NavigationBarItem(
+                    selected = page == AppPage.YOU,
+                    onClick = { page = AppPage.YOU },
+                    icon = { Icon(Icons.Filled.Person, contentDescription = "You") },
+                    label = { Text("You") }
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun HomeScreen(
-    hasKey: Boolean,
-    onSettings: () -> Unit,
+private fun ChatsScreen(
+    archive: ChatArchive,
+    sessionLog: LocalSessionLog,
+    syncer: SupabaseChatSync,
     onStart: () -> Unit,
-    onHistory: () -> Unit
+    onHistory: () -> Unit,
+    onCallHistory: () -> Unit,
+    onOpenChat: (ArchivedChat) -> Unit
 ) {
+    var chats by remember { mutableStateOf(emptyList<ArchivedChat>()) }
+    var recentSessions by remember { mutableStateOf(emptyList<LocalSession>()) }
+    var syncStatus by remember { mutableStateOf("Chats are cached privately on this device.") }
+    LaunchedEffect(archive, sessionLog, syncer) {
+        try {
+            chats = archive.readAll()
+            recentSessions = sessionLog.readAll().take(3)
+            if (syncer.isConfigured()) {
+                syncStatus = "Syncing chats securely…"
+                try {
+                    withContext(Dispatchers.IO) { syncer.sync() }
+                    chats = archive.readAll()
+                    syncStatus = "Chats are synced. Recordings remain on this device."
+                } catch (error: Exception) {
+                    if (error is kotlinx.coroutines.CancellationException) throw error
+                    syncStatus = "Cloud sync unavailable; showing the local chat cache."
+                }
+            }
+        } catch (error: Exception) {
+            if (error is CancellationException) throw error
+            syncStatus = "Could not read the local chat cache."
+        }
+    }
     ScreenColumn {
-        Spacer(Modifier.height(32.dp))
-        Text("SATYAM AI", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold)
-        Text(
-            "Private, in-app voice conversations",
-            color = ScreenAccent,
-            modifier = Modifier.padding(top = 6.dp)
-        )
-        Spacer(Modifier.height(28.dp))
-        Card(colors = CardDefaults.cardColors(containerColor = ScreenCard)) {
-            Column(Modifier.padding(20.dp)) {
-                Text(
-                    if (hasKey) "Gemini API key is saved securely on this device."
-                    else "Add your Gemini API key in Settings to start a conversation.",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    "Your key is encrypted with Android Keystore and sent directly to Google's Gemini API over HTTPS. Google API usage may be billed to your account.",
-                    color = ScreenMuted,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+        Text("Chats", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Your private conversations and call summaries", color = ScreenMuted, modifier = Modifier.padding(top = 4.dp))
+        Button(onClick = onStart, modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
+            Text("Start a conversation")
+        }
+        Text(syncStatus, color = ScreenAccent, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 12.dp))
+        Text("Recent chats", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 18.dp))
+        if (chats.isEmpty()) {
+            Text("Your conversations will appear here.", color = ScreenMuted, modifier = Modifier.padding(top = 8.dp))
+        }
+        chats.forEach { chat ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clickable { onOpenChat(chat) },
+                colors = CardDefaults.cardColors(containerColor = ScreenCard),
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(chat.title, fontWeight = FontWeight.SemiBold)
+                    Text(chat.formattedTime, color = ScreenMuted, style = MaterialTheme.typography.bodySmall)
+                    chat.turns.lastOrNull()?.let { turn ->
+                        Text(
+                            "${if (turn.role == "user") "You" else "Satyam AI"}: ${turn.text.take(120)}",
+                            color = ScreenMuted,
+                            maxLines = 2,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                }
             }
         }
-        Button(onClick = onStart, modifier = Modifier.fillMaxWidth().padding(top = 18.dp)) {
-            Text("Start in-app voice conversation")
+        Text("Call summaries", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
+        if (recentSessions.isEmpty()) {
+            Text("No saved session summaries yet.", color = ScreenMuted, modifier = Modifier.padding(top = 8.dp))
         }
-        OutlinedButton(onClick = onSettings, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
-            Text("Settings · Gemini API key")
+        recentSessions.forEach { session ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = ScreenCard)
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(session.formattedTime, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (session.audioOnly) "Private audio-only recording · ${session.durationSeconds}s"
+                        else "Voice session · ${session.exchangeCount} exchanges · ${session.durationSeconds}s",
+                        color = ScreenMuted,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
         }
-        TextButton(onClick = onHistory, modifier = Modifier.fillMaxWidth()) {
-            Text("View saved sessions")
+        TextButton(onClick = onCallHistory, modifier = Modifier.fillMaxWidth()) {
+            Text("View incoming call summaries")
         }
-        Spacer(Modifier.height(16.dp))
+        TextButton(onClick = onHistory, modifier = Modifier.fillMaxWidth()) { Text("View all session summaries") }
         Text(
-            "Voice conversations use speech recognition and do not save audio. You can make a separate audio-only recording; it is kept in app-private storage and is not visible in Files or public storage. Recording and speech recognition cannot reliably share the microphone, so they run in separate modes.",
+            "Voice conversations do not save audio. Audio-only recordings stay in filesDir/recordings and are never uploaded or shared.",
             color = ScreenMuted,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.bodySmall
@@ -168,25 +271,52 @@ private fun HomeScreen(
 @Composable
 private fun SettingsScreen(
     store: GeminiApiKeyStore,
-    onBack: () -> Unit,
-    onKeyChanged: (Boolean) -> Unit
+    syncer: SupabaseChatSync,
+    preferences: AssistantPreferences,
+    onInstructions: () -> Unit
 ) {
-    BackHandler(onBack = onBack)
+    val scope = rememberCoroutineScope()
     var keyInput by remember { mutableStateOf("") }
+    var supabaseUrl by remember { mutableStateOf("") }
+    var supabaseKey by remember { mutableStateOf("") }
+    var backendUrl by remember { mutableStateOf("") }
     var hasKey by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+    var language by remember { mutableStateOf(preferences.language) }
+    var voiceStyle by remember { mutableStateOf(preferences.voiceStyle) }
     LaunchedEffect(store) {
-        hasKey = try {
-            store.hasKey()
+        try {
+            hasKey = store.hasKey()
+            supabaseUrl = store.readSecret("supabase_url").orEmpty()
+            supabaseKey = store.readSecret("supabase_anon_key").orEmpty()
+            backendUrl = store.readSecret("call_backend_url").orEmpty()
         } catch (_: Exception) {
             message = "Could not access encrypted settings on this device."
-            false
         }
-        onKeyChanged(hasKey)
     }
     ScreenColumn {
-        TextButton(onClick = onBack) { Text("← Back") }
-        Text("Settings", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("You", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Personal settings and privacy", color = ScreenMuted, modifier = Modifier.padding(top = 4.dp))
+        Text("Voice & language", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 18.dp))
+        Text("Language: $language", color = ScreenAccent, modifier = Modifier.padding(top = 8.dp))
+        OutlinedButton(
+            onClick = {
+                val options = AssistantPreferences.LANGUAGES.keys.toList()
+                language = options[(options.indexOf(language) + 1) % options.size]
+                preferences.language = language
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+        ) { Text("Change language") }
+        Text("Voice style: $voiceStyle", color = ScreenAccent, modifier = Modifier.padding(top = 8.dp))
+        OutlinedButton(
+            onClick = {
+                val options = AssistantPreferences.VOICE_STYLES.keys.toList()
+                voiceStyle = options[(options.indexOf(voiceStyle) + 1) % options.size]
+                preferences.voiceStyle = voiceStyle
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+        ) { Text("Change voice style") }
+        Text("Gemini", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
         Text(
             "Use your own Gemini API key. It is encrypted at rest using an AES key held by Android Keystore, and is never displayed or logged.",
             color = ScreenMuted,
@@ -213,7 +343,6 @@ private fun SettingsScreen(
                 message = try {
                     store.saveKey(submittedKey)
                     hasKey = true
-                    onKeyChanged(true)
                     "API key saved securely."
                 } catch (_: Exception) {
                     "Could not save this key. Check that it is not blank and try again."
@@ -229,7 +358,6 @@ private fun SettingsScreen(
                         store.deleteKey()
                         hasKey = false
                         keyInput = ""
-                        onKeyChanged(false)
                         "API key deleted from this device."
                     } catch (_: Exception) {
                         "Could not delete the saved API key."
@@ -241,6 +369,147 @@ private fun SettingsScreen(
         if (message.isNotBlank()) {
             Text(message, color = ScreenAccent, modifier = Modifier.padding(top = 10.dp))
         }
+        Text("Incoming call summaries", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
+        Text(
+            "Optional deployed backend for incoming-call summaries. The owner access code is entered only when viewing summaries and is not saved.",
+            color = ScreenMuted,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        OutlinedTextField(
+            value = backendUrl,
+            onValueChange = { backendUrl = it },
+            label = { Text("Backend base URL (HTTPS)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+        )
+        Button(
+            onClick = {
+                try {
+                    require(backendUrl.trim().startsWith("https://", ignoreCase = true))
+                    store.saveSecret("call_backend_url", backendUrl.trim().trimEnd('/'))
+                    message = "Call-summary backend URL saved securely."
+                } catch (_: Exception) {
+                    message = "Enter a valid HTTPS backend URL."
+                }
+            },
+            enabled = backendUrl.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) { Text("Save backend URL") }
+        Text("Supabase sync", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 20.dp))
+        Text(
+            "Chats sync over HTTPS and stay cached locally. Project credentials and session tokens are encrypted with Android Keystore. Private audio recordings are never synced.",
+            color = ScreenMuted,
+            modifier = Modifier.padding(top = 6.dp)
+        )
+        OutlinedTextField(
+            value = supabaseUrl,
+            onValueChange = { supabaseUrl = it },
+            label = { Text("Supabase project URL") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+        )
+        OutlinedTextField(
+            value = supabaseKey,
+            onValueChange = { supabaseKey = it },
+            label = { Text("Supabase anon/publishable key") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        )
+        Button(
+            onClick = {
+                try {
+                    require(supabaseUrl.trim().startsWith("https://", ignoreCase = true))
+                    require(supabaseKey.isNotBlank())
+                    store.saveSecret("supabase_url", supabaseUrl.trim())
+                    store.saveSecret("supabase_anon_key", supabaseKey.trim())
+                    message = "Supabase settings saved securely."
+                } catch (_: Exception) {
+                    message = "Enter a valid HTTPS Supabase URL and anon/publishable key."
+                }
+            },
+            enabled = supabaseUrl.isNotBlank() && supabaseKey.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+        ) { Text("Save sync settings") }
+        OutlinedButton(
+            onClick = {
+                scope.launch {
+                    message = "Syncing chats…"
+                    try {
+                        withContext(Dispatchers.IO) { syncer.sync() }
+                        message = "Chats synced successfully."
+                    } catch (error: Exception) {
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        message = "Cloud sync failed; local chats remain available."
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) { Text("Sync chats now") }
+        OutlinedButton(
+            onClick = {
+                message = try {
+                    listOf("supabase_url", "supabase_anon_key", "supabase_access_token", "supabase_refresh_token", "supabase_user_id")
+                        .forEach(store::deleteSecret)
+                    supabaseUrl = ""
+                    supabaseKey = ""
+                    "Sync disconnected on this device. Existing Supabase data was not deleted."
+                } catch (_: Exception) {
+                    "Could not remove the encrypted Supabase settings."
+                }
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) { Text("Disconnect Supabase") }
+        TextButton(onClick = onInstructions, modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Text("Instructions & privacy")
+        }
+    }
+}
+
+@Composable
+private fun InstructionsScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    ScreenColumn {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text("Instructions", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text("Getting started", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            "1. Add your Gemini API key in You.\n2. Choose a language and voice style.\n3. Start a conversation from Chats. Speak naturally; the assistant listens again after each reply.\n4. Optionally add an HTTPS backend URL under You to view incoming-call summaries; the owner access code is not saved.\n5. For cloud sync, run the supplied Supabase schema, enable anonymous sign-ins in Supabase Auth, then enter the project URL and anon/publishable key. Chats remain cached on this device when offline.",
+            color = ScreenMuted,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        Text("Privacy", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            "Gemini and Supabase credentials are encrypted with Android Keystore. Conversation transcripts may sync to your configured Supabase project. Audio-only recordings are stored under the app-private filesDir/recordings directory and never uploaded. Voice conversations use Android speech recognition and do not retain microphone audio.",
+            color = ScreenMuted,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+        Text("Who made Satyam AI?", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(top = 16.dp))
+        Text(
+            "Mujhe Satyam Nishad ne banaya hai.",
+            color = ScreenAccent,
+            modifier = Modifier.padding(top = 8.dp)
+        )
+    }
+}
+
+@Composable
+private fun ChatDetailScreen(chat: ArchivedChat?, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    ScreenColumn {
+        TextButton(onClick = onBack) { Text("← Back to Chats") }
+        Text(chat?.title ?: "Chat", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        chat?.turns.orEmpty().forEach { turn ->
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                colors = CardDefaults.cardColors(containerColor = ScreenCard)
+            ) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(if (turn.role == "user") "You" else "Satyam AI", color = ScreenAccent, fontWeight = FontWeight.SemiBold)
+                    Text(turn.text, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        }
     }
 }
 
@@ -248,6 +517,9 @@ private fun SettingsScreen(
 private fun VoiceConversationScreen(
     store: GeminiApiKeyStore,
     sessionLog: LocalSessionLog,
+    archive: ChatArchive,
+    syncer: SupabaseChatSync,
+    preferences: AssistantPreferences,
     onBack: () -> Unit,
     onSettings: () -> Unit
 ) {
@@ -259,6 +531,7 @@ private fun VoiceConversationScreen(
     var active by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Ready to start.") }
     var apiKey by remember { mutableStateOf<String?>(null) }
+    var chatId by remember { mutableStateOf("") }
     var startedAt by remember { mutableStateOf(0L) }
     var exchangeCount by remember { mutableStateOf(0) }
     var isRecordingAudio by remember { mutableStateOf(false) }
@@ -271,9 +544,36 @@ private fun VoiceConversationScreen(
     val currentStartedAt = rememberUpdatedState(startedAt)
     val currentExchangeCount = rememberUpdatedState(exchangeCount)
     val currentSessionLogGuard = rememberUpdatedState(logGuard)
+    fun syncSavedData() {
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (syncer.isConfigured()) syncer.sync()
+                }
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                status = "Cloud sync unavailable; saved data remains on this device."
+            }
+        }
+    }
+    fun cacheCurrentChat(syncCloud: Boolean = true) {
+        archive.save(chatId, turns.toList()) ?: return
+        if (!syncCloud) return
+        syncSavedData()
+    }
     val currentOnRecognized = rememberUpdatedState<(String) -> Unit>({ utterance ->
         if (!currentActive.value) return@rememberUpdatedState
         turns.add(ConversationTurn("user", utterance))
+        cacheCurrentChat(syncCloud = false)
+        if (isCreatorQuestion(utterance)) {
+            val answer = "Mujhe Satyam Nishad ne banaya hai."
+            turns.add(ConversationTurn("model", answer))
+            exchangeCount += 1
+            cacheCurrentChat()
+            status = "Speaking. You can interrupt at any time."
+            voiceControllerRef.get()?.speak(answer)
+            return@rememberUpdatedState
+        }
         val key = apiKey
         if (key == null) {
             status = "No API key is available. Add one in Settings."
@@ -288,6 +588,7 @@ private fun VoiceConversationScreen(
                 if (!active) return@launch
                 turns.add(ConversationTurn("model", answer))
                 exchangeCount += 1
+                cacheCurrentChat()
                 status = "Speaking. You can interrupt at any time."
                 voiceControllerRef.get()?.speak(answer)
             } catch (error: Exception) {
@@ -306,10 +607,14 @@ private fun VoiceConversationScreen(
     val currentOnSpeechFinished = rememberUpdatedState<() -> Unit>({
         if (active) status = "Listening…"
     })
-    val voiceController = remember(activity) {
+    val languageTag = AssistantPreferences.LANGUAGES[preferences.language] ?: "en-IN"
+    val voiceStyle = preferences.voiceStyle
+    val voiceController = remember(activity, languageTag, voiceStyle) {
         activity?.let {
             VoiceConversationController(
                 activity = it,
+                languageTag = languageTag,
+                voiceStyle = voiceStyle,
                 onRecognized = { currentOnRecognized.value(it) },
                 onStatus = { currentOnStatus.value(it) },
                 onSpeechFinished = { currentOnSpeechFinished.value() }
@@ -356,6 +661,7 @@ private fun VoiceConversationScreen(
         }
         apiKey = savedKey
         turns.clear()
+        chatId = UUID.randomUUID().toString()
         exchangeCount = 0
         logGuard.set(false)
         startedAt = System.currentTimeMillis()
@@ -407,6 +713,7 @@ private fun VoiceConversationScreen(
             audioFileName == null -> "Audio could not be finalized; session metadata was saved."
             else -> "Private audio recording finalized and session saved."
         }
+        if (saved) syncSavedData()
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -434,6 +741,7 @@ private fun VoiceConversationScreen(
                 replyJob?.cancel()
                 status = if (saved) "Session saved on this device."
                 else "Could not save the session log on this device."
+                if (saved) syncSavedData()
             }
         )
     }
@@ -705,6 +1013,8 @@ private fun ScreenColumn(content: @Composable ColumnScope.() -> Unit) {
 
 private class VoiceConversationController(
     activity: Activity,
+    private val languageTag: String,
+    voiceStyle: String,
     private val onRecognized: (String) -> Unit,
     private val onStatus: (String) -> Unit,
     private val onSpeechFinished: () -> Unit
@@ -718,6 +1028,8 @@ private class VoiceConversationController(
     private var active = false
     private var textToSpeechReady = false
     private var tts: TextToSpeech? = null
+    private val voiceSettings = AssistantPreferences.VOICE_STYLES[voiceStyle]
+        ?: AssistantPreferences.VOICE_STYLES.getValue(AssistantPreferences.DEFAULT_VOICE)
     private val retryListening = Runnable { startRecognition() }
 
     init {
@@ -781,7 +1093,9 @@ private class VoiceConversationController(
         tts = TextToSpeech(activity.applicationContext) { result ->
             if (result == TextToSpeech.SUCCESS) {
                 textToSpeechReady = true
-                tts?.language = Locale.forLanguageTag("en-IN")
+                tts?.language = Locale.forLanguageTag(languageTag)
+                tts?.setSpeechRate(voiceSettings.first)
+                tts?.setPitch(voiceSettings.second)
             } else {
                 onStatus("Speech output is unavailable. Replies will appear as text.")
             }
@@ -843,7 +1157,7 @@ private class VoiceConversationController(
         }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
