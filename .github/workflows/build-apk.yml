@@ -2,6 +2,12 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "SatyamAI/**"
+      - ".github/workflows/build-apk.yml"
   push:
     branches:
       - main
@@ -34,7 +40,7 @@ jobs:
 
       - name: Build debug APK
         working-directory: SatyamAI
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon clean assembleDebug
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4

@@ -52,48 +52,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SatyamAITheme {
-                var backendStatus by remember { mutableStateOf("Checking backend...") }
-                var showCallHistory by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    val baseUrl = BuildConfig.BACKEND_BASE_URL.trimEnd('/')
-                    backendStatus = if (baseUrl.isBlank()) {
-                        "Backend URL not configured"
-                    } else {
-                        withContext(Dispatchers.IO) {
-                            try {
-                                val connection = URL("$baseUrl/api/v1/health")
-                                    .openConnection() as HttpURLConnection
-                                connection.requestMethod = "GET"
-                                connection.connectTimeout = 3_000
-                                connection.readTimeout = 3_000
-                                try {
-                                    if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                                        "Backend connected"
-                                    } else {
-                                        "Backend unavailable"
-                                    }
-                                } finally {
-                                    connection.disconnect()
-                                }
-                            } catch (_: IOException) {
-                                "Backend unavailable"
-                            }
-                        }
-                    }
-                }
-                Surface(
-                    modifier = Modifier.fillMaxSize(),
-                    color = Bg
-                ) {
-                    if (showCallHistory) {
-                        CallHistoryScreen(onBack = { showCallHistory = false })
-                    } else {
-                        SatyamHomeScreen(
-                            backendStatus = backendStatus,
-                            onShowCallHistory = { showCallHistory = true }
-                        )
-                    }
-                }
+                StandaloneApp()
             }
         }
     }
@@ -298,7 +257,7 @@ private data class CallSummaryItem(
 @Composable
 private fun CallHistoryScreen(onBack: () -> Unit) {
     BackHandler(onBack = onBack)
-    val backendBaseUrl = BuildConfig.BACKEND_BASE_URL.trimEnd('/')
+    val backendBaseUrl = ""
     val coroutineScope = rememberCoroutineScope()
     var accessCode by remember { mutableStateOf("") }
     var calls by remember { mutableStateOf(emptyList<CallSummaryItem>()) }
