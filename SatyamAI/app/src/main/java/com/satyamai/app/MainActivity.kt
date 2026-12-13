@@ -26,6 +26,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 
 // Colors
 private val Bg = Color(0xFF171326)
@@ -40,11 +45,39 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             SatyamAITheme {
+                var backendStatus by remember { mutableStateOf("Checking backend...") }
+                LaunchedEffect(Unit) {
+                    val baseUrl = BuildConfig.BACKEND_BASE_URL.trimEnd('/')
+                    backendStatus = if (baseUrl.isBlank()) {
+                        "Backend URL not configured"
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                val connection = URL("$baseUrl/api/v1/health")
+                                    .openConnection() as HttpURLConnection
+                                connection.requestMethod = "GET"
+                                connection.connectTimeout = 3_000
+                                connection.readTimeout = 3_000
+                                try {
+                                    if (connection.responseCode == HttpURLConnection.HTTP_OK) {
+                                        "Backend connected"
+                                    } else {
+                                        "Backend unavailable"
+                                    }
+                                } finally {
+                                    connection.disconnect()
+                                }
+                            } catch (_: IOException) {
+                                "Backend unavailable"
+                            }
+                        }
+                    }
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = Bg
                 ) {
-                    SatyamHomeScreen()
+                    SatyamHomeScreen(backendStatus)
                 }
             }
         }
@@ -68,7 +101,7 @@ fun SatyamAITheme(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun SatyamHomeScreen() {
+fun SatyamHomeScreen(backendStatus: String = "Backend URL not configured") {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -181,13 +214,13 @@ fun SatyamHomeScreen() {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Not Connected Yet",
+                    text = backendStatus,
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White
                 )
                 Text(
-                    text = "Starter Project • AI Backend Pending",
+                    text = "Incoming calls only • backend health check",
                     fontSize = 13.sp,
                     color = SoftPink,
                     modifier = Modifier.padding(top = 4.dp)

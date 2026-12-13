@@ -2,9 +2,9 @@
 
 **Goal:** When another person calls the owner's phone, SATYAM AI should be able to handle that incoming call with a disclosed, soft and caring Hindi/Hinglish AI voice. When the owner places an outgoing call, the owner speaks personally; SATYAM AI does not place or speak on outgoing calls.
 
-## Important: what this ZIP is (and is not)
+## What this Android app does
 
-This ZIP is a cleaned Android project starter for the agreed **incoming-calls-only** product. It is **not yet a working AI phone-answering app** and it does not contain a built APK. The current app screen explains the product scope and connection status. Do not present the prototype screen as proof that calls are being answered.
+This project is the Android client starter for the agreed **incoming-calls-only** product. Its status card checks whether the configured backend health endpoint is reachable; this alone does not prove that Twilio routing is configured or that calls are being answered.
 
 A real implementation needs a supported call-routing/telephony service and a voice backend (speech-to-text, AI response generation, text-to-speech). Android apps cannot freely capture both sides of ordinary cellular-call audio. Merely becoming the default dialer or answering a call does not grant that audio access. A compliant cloud-telephony/call-forwarding design may be needed, with carrier availability, costs, caller disclosure, and consent considered.
 
@@ -26,13 +26,12 @@ A real implementation needs a supported call-routing/telephony service and a voi
 
 The repository's GitHub Actions workflow can also build the debug APK after this folder is placed in the repository at `SatyamAI/` and the workflow is added under `.github/workflows/`.
 
-## Next engineering phases
+## Connect to the backend
 
-1. Choose and configure a compliant inbound call-routing provider (or supported carrier call-forwarding path).
-2. Implement a backend session endpoint and provider webhook for inbound calls.
-3. Add Hindi/Hinglish speech recognition, LLM turn handling, and natural Hindi TTS.
-4. Add caller-facing AI disclosure and explicit recording-consent flow; keep recording off unless consent is received.
-5. Add call summaries and a call-history screen.
-6. Test with explicit consent and verify behavior on the target Android device/carrier.
+The Node.js/Twilio/Gemini backend and complete setup guide are in [`../backend/README.md`](../backend/README.md). Build with the backend's public HTTPS origin as a Gradle property:
 
-No API keys, provider credentials, or private tokens should be committed to this project.
+```sh
+./gradlew assembleDebug -PbackendBaseUrl=https://YOUR_BACKEND_HOST
+```
+
+The app only accesses the public `GET /api/v1/health` endpoint; it contains no API keys or admin tokens. Call history must use a secure user-authentication flow and is not exposed by embedding a static secret in the APK. Incoming telephony routing/carrier forwarding must be configured separately. Android cannot freely capture ordinary cellular-call audio, and outgoing owner calls are not handled by SATYAM AI.

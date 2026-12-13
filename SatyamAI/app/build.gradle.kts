@@ -4,6 +4,8 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val backendBaseUrl = providers.gradleProperty("backendBaseUrl").orElse("").get()
+
 android {
     namespace = "com.satyamai.app"
     compileSdk = 35
@@ -14,6 +16,11 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField(
+            "String",
+            "BACKEND_BASE_URL",
+            "\"${backendBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        )
     }
 
     buildTypes {
@@ -36,6 +43,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
     }
 }
