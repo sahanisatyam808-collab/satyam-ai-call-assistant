@@ -2,7 +2,7 @@
 
 Node.js backend for **incoming calls to a configured Twilio number**. It bridges Twilio bidirectional Media Streams to Gemini Live, asks for recording consent before it starts a Twilio recording, and saves an encrypted call summary and call metadata in PostgreSQL. It does not create, place, or answer outbound calls.
 
-The Android starter can check backend reachability. It does not answer cellular calls itself: route incoming calls through a supported carrier call-forwarding setup or a Twilio number. Outgoing calls remain with the owner.
+The Android app checks backend reachability and can display saved call summaries after owner sign-in. It does not answer cellular calls itself: route incoming calls through a supported carrier call-forwarding setup or a Twilio number. Outgoing calls remain with the owner.
 
 ## Requirements
 
@@ -20,14 +20,16 @@ npm ci
 cp .env.example .env
 ```
 
-Set every credential in `.env`; do not commit it. Generate independent secrets:
+Set every credential in `.env`; do not commit it. Generate four independent secrets, running these commands separately:
 
 ```sh
 openssl rand -base64 32
 openssl rand -hex 32
+openssl rand -hex 32
+openssl rand -hex 32
 ```
 
-Use the first value for `DATA_ENCRYPTION_KEY` and the second for `ADMIN_API_TOKEN`. Set `DATABASE_URL`, `DATABASE_SSL`, Twilio credentials/number, Google API key, and `PUBLIC_BASE_URL` (the public HTTPS origin, with no path). In production use a TLS-enabled database and set `DATABASE_SSL=true`. `DATABASE_URL` should use the reachable database host.
+Use the first value for `DATA_ENCRYPTION_KEY`, and the three hex values for `ADMIN_API_TOKEN`, `OWNER_ACCESS_CODE`, and `SESSION_JWT_SECRET`. Keep these values private and independent. Set `DATABASE_URL`, `DATABASE_SSL`, Twilio credentials/number, Google API key, and `PUBLIC_BASE_URL` (the public HTTPS origin, with no path). In production use a TLS-enabled database and set `DATABASE_SSL=true`. `DATABASE_URL` should use the reachable database host.
 
 Create the schema and start the service:
 
@@ -60,12 +62,13 @@ Recording and transcription laws vary. Configure notices/retention to comply wit
 ## HTTP API
 
 - `GET /api/v1/health` — public liveness plus database readiness, used by Android.
-- `GET /api/v1/calls?limit=50` — call history, requires `Authorization: Bearer $ADMIN_API_TOKEN`; limit is 1–100.
+- `POST /api/v1/auth/session` — exchange `{"accessCode":"..."}` for a 15-minute owner session. Rate-limited to five attempts per IP per 15 minutes.
+- `GET /api/v1/calls?limit=50` — call history, requires a short-lived owner session or `Authorization: Bearer $ADMIN_API_TOKEN`; limit is 1–100.
 - `GET /api/v1/calls/:callSid` — one call, same authorization.
 
-Do **not** put `ADMIN_API_TOKEN` in Android source or an APK. The starter app only makes the non-sensitive health request. For private history, use a proper user-authentication flow or a trusted server-side client; the starter has no user login/token-issuing system. The response includes caller/called numbers and summaries and should be handled as private data.
+Do **not** put either `ADMIN_API_TOKEN` or `OWNER_ACCESS_CODE` in Android source or an APK. The app asks the owner to enter the access code, sends it over HTTPS, and keeps only the returned short-lived session token in memory. The response includes caller/called numbers and summaries and should be handled as private data.
 
-Example:
+Server-side example:
 
 ```sh
 curl -H "Authorization: Bearer $ADMIN_API_TOKEN" \
@@ -81,7 +84,7 @@ cd ../SatyamAI
 ./gradlew assembleDebug -PbackendBaseUrl=https://YOUR_HOST
 ```
 
-The app's status card requests `GET /api/v1/health` over HTTPS and shows whether the backend is reachable. The URL is a build-time property; it contains no credentials. Keep a blank property for an unconfigured build. The app does not directly access the phone-call audio, and Android's INTERNET permission does not grant cellular audio capture.
+The app's status card requests `GET /api/v1/health` over HTTPS. Its **Call summaries** screen accepts the owner access code and fetches recent calls using a short-lived session; neither the access code nor session token is built into the APK or persisted. The backend origin is a build-time property and contains no credentials. The app does not access phone-call audio, and Android's INTERNET permission does not grant cellular audio capture.
 
 ## Test and deploy
 

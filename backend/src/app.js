@@ -1,8 +1,8 @@
-import crypto from 'node:crypto';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import helmet from 'helmet';
 import twilio from 'twilio';
+import { constantTimeStringEqual, createSessionToken, isValidSessionToken } from './auth.js';
 import { config } from './config.js';
 import {
   checkDatabase,
@@ -19,6 +19,12 @@ const { VoiceResponse } = twilio.twiml;
 const adminLimiter = rateLimit({
   windowMs: 60_000,
   limit: 60,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+});
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60_000,
+  limit: 5,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
 });
@@ -44,16 +50,22 @@ function sendTwiML(res, response, status = 200) {
   res.status(status).type('text/xml').send(response.toString());
 }
 
-function requireAdmin(req, res, next) {
+function requireOwner(req, res, next) {
   const token = req.get('authorization')?.replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
-  const provided = Buffer.from(token);
-  const expected = Buffer.from(config.adminApiToken);
-  if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+  if (!constantTimeStringEqual(token, config.adminApiToken) && !isValidSessionToken(token)) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
   next();
 }
+
+app.post('/api/v1/auth/session', loginLimiter, (req, res) => {
+  const accessCode = typeof req.body?.accessCode === 'string' ? req.body.accessCode : '';
+  if (!constantTimeStringEqual(accessCode, config.ownerAccessCode)) {
+    return res.set('Cache-Control', 'no-store').status(401).json({ error: 'Invalid access code' });
+  }
+  res.set('Cache-Control', 'no-store').json(createSessionToken());
+});
 
 app.get('/api/v1/health', async (_req, res) => {
   try {
@@ -65,23 +77,23 @@ app.get('/api/v1/health', async (_req, res) => {
   }
 });
 
-app.get('/api/v1/calls', adminLimiter, requireAdmin, async (req, res, next) => {
+app.get('/api/v1/calls', adminLimiter, requireOwner, async (req, res, next) => {
   try {
     const requestedLimit = Number(req.query.limit ?? 50);
     if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
       return res.status(400).json({ error: 'limit must be an integer between 1 and 100' });
     }
-    res.json({ calls: await listCalls(requestedLimit) });
+    res.set('Cache-Control', 'no-store').json({ calls: await listCalls(requestedLimit) });
   } catch (error) {
     next(error);
   }
 });
 
-app.get('/api/v1/calls/:callSid', adminLimiter, requireAdmin, async (req, res, next) => {
+app.get('/api/v1/calls/:callSid', adminLimiter, requireOwner, async (req, res, next) => {
   try {
     const call = await getCall(req.params.callSid);
     if (!call) return res.status(404).json({ error: 'Call not found' });
-    res.json({ call });
+    res.set('Cache-Control', 'no-store').json({ call });
   } catch (error) {
     next(error);
   }

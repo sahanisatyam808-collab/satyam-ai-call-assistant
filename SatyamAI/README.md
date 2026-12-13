@@ -34,4 +34,4 @@ The Node.js/Twilio/Gemini backend and complete setup guide are in [`../backend/R
 ./gradlew assembleDebug -PbackendBaseUrl=https://YOUR_BACKEND_HOST
 ```
 
-The app only accesses the public `GET /api/v1/health` endpoint; it contains no API keys or admin tokens. Call history must use a secure user-authentication flow and is not exposed by embedding a static secret in the APK. Incoming telephony routing/carrier forwarding must be configured separately. Android cannot freely capture ordinary cellular-call audio, and outgoing owner calls are not handled by SATYAM AI.
+The app checks the public health endpoint and has a **Call summaries** screen. The owner enters the backend's `OWNER_ACCESS_CODE`; the app exchanges it over HTTPS for a short-lived token held only in memory. No API key, admin token, or owner code is embedded in the APK. Incoming telephony routing/carrier forwarding must still be configured separately. Android cannot freely capture ordinary cellular-call audio, and outgoing owner calls are not handled by SATYAM AI.

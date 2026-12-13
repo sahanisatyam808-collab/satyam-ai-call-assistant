@@ -10,6 +10,8 @@ const required = [
   'DATABASE_URL',
   'DATA_ENCRYPTION_KEY',
   'ADMIN_API_TOKEN',
+  'OWNER_ACCESS_CODE',
+  'SESSION_JWT_SECRET',
 ];
 
 for (const name of required) {
@@ -30,6 +32,12 @@ if (encryptionKey.length !== 32) {
 }
 if (process.env.ADMIN_API_TOKEN.length < 32) {
   throw new Error('ADMIN_API_TOKEN must contain at least 32 characters');
+}
+if (process.env.OWNER_ACCESS_CODE.length < 32) {
+  throw new Error('OWNER_ACCESS_CODE must contain at least 32 characters');
+}
+if (process.env.SESSION_JWT_SECRET.length < 32) {
+  throw new Error('SESSION_JWT_SECRET must contain at least 32 characters');
 }
 
 function positiveInt(value, fallback, name) {
@@ -54,6 +62,8 @@ export const config = Object.freeze({
   databaseSsl: process.env.DATABASE_SSL === 'true',
   encryptionKey,
   adminApiToken: process.env.ADMIN_API_TOKEN,
+  ownerAccessCode: process.env.OWNER_ACCESS_CODE,
+  sessionJwtSecret: process.env.SESSION_JWT_SECRET,
   maxCallMs: positiveInt(process.env.MAX_CALL_MINUTES, 30, 'MAX_CALL_MINUTES') * 60_000,
   maxTranscriptChars: positiveInt(process.env.MAX_TRANSCRIPT_CHARS, 24_000, 'MAX_TRANSCRIPT_CHARS'),
 });
