@@ -38,6 +38,7 @@ internal class LocalSessionLog(context: Context) {
         }.sortedByDescending { it.startedAt }
     }
 
+    @Synchronized
     fun add(
         startedAt: Long,
         endedAt: Long,
@@ -71,7 +72,43 @@ internal class LocalSessionLog(context: Context) {
                     ?.let(::add)
             }
         }
+
         for (index in previousItemsToKeep until previous.length()) {
+            previous.optJSONObject(index)
+                ?.optString("audioFileName")
+                ?.takeIf(::isSafeAudioFileName)
+                ?.takeIf { it !in retainedAudioFiles }
+                ?.let { File(recordingsDirectory, it).delete() }
+        }
+    }
+
+    @Synchronized
+    fun merge(remoteSessions: List<LocalSession>) {
+        val previous = JSONArray(preferences.getString(SESSIONS, "[]"))
+        val existing = readAll()
+        val merged = (existing + remoteSessions)
+            .groupBy { "${it.startedAt}:${it.audioOnly}" }
+            .map { (_, versions) -> versions.firstOrNull { it.audioFileName != null } ?: versions.first() }
+            .sortedByDescending { it.startedAt }
+            .take(MAX_SESSIONS)
+        val retainedAudioFiles = merged.mapNotNull { it.audioFileName }.toSet()
+        val updated = JSONArray().apply {
+            merged.forEach { session ->
+                val item = JSONObject()
+                    .put("startedAt", session.startedAt)
+                    .put("durationSeconds", session.durationSeconds)
+                    .put("exchangeCount", session.exchangeCount)
+                    .put("audioOnly", session.audioOnly)
+                session.audioFileName
+                    ?.takeIf(::isSafeAudioFileName)
+                    ?.let { item.put("audioFileName", it) }
+                put(item)
+            }
+        }
+        check(preferences.edit().putString(SESSIONS, updated.toString()).commit()) {
+            "Could not update local session summaries"
+        }
+        for (index in 0 until previous.length()) {
             previous.optJSONObject(index)
                 ?.optString("audioFileName")
                 ?.takeIf(::isSafeAudioFileName)

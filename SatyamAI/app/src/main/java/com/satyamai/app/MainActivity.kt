@@ -255,13 +255,16 @@ private data class CallSummaryItem(
 )
 
 @Composable
-private fun CallHistoryScreen(onBack: () -> Unit) {
+internal fun CallHistoryScreen(
+    backendBaseUrl: String,
+    onBack: () -> Unit,
+    configurationError: String? = null
+) {
     BackHandler(onBack = onBack)
-    val backendBaseUrl = ""
     val coroutineScope = rememberCoroutineScope()
     var accessCode by remember { mutableStateOf("") }
     var calls by remember { mutableStateOf(emptyList<CallSummaryItem>()) }
-    var errorMessage by remember { mutableStateOf("") }
+    var errorMessage by remember(configurationError) { mutableStateOf(configurationError.orEmpty()) }
     var isLoading by remember { mutableStateOf(false) }
 
     Column(
@@ -321,7 +324,7 @@ private fun CallHistoryScreen(onBack: () -> Unit) {
                     }
                 }
             },
-            enabled = accessCode.isNotBlank() && !isLoading,
+            enabled = accessCode.isNotBlank() && !isLoading && configurationError.isNullOrBlank(),
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
         ) {
             Text(if (isLoading) "Loading..." else "Load summaries")
